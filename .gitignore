@@ -13,6 +13,7 @@ out/
 coverage/
 target/
 *.log
+.patch
 
 # Environment and local configuration
 .env

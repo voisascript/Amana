@@ -6,6 +6,7 @@ import {
   withdrawSavingsOnChain
 } from '$lib/stellar/amanaClient';
 import { fromContractAmount, toContractAmount } from '$lib/stellar/mapInvoice';
+import { indexer } from '$lib/indexer/client';
 
 export type MovementKind = 'autosave' | 'withdrawal' | 'yield';
 
@@ -51,7 +52,7 @@ export async function fetchSavings(mock?: MockMode): Promise<SavingsData> {
     };
   }
 
-  const freelancer = await getFreelancerAddress();
+  /* const freelancer = await getFreelancerAddress();
   const bal = await getSavings(freelancer);
   const principal =
     bal?.principal != null ? fromContractAmount(bal.principal) : 0;
@@ -59,7 +60,23 @@ export async function fetchSavings(mock?: MockMode): Promise<SavingsData> {
   return {
     summary: { principal, yield: 0, lifetimeYield: 0 },
     movements: []
-  };
+  }; */
+
+  const freelancer = await getFreelancerAddress();
+  // History from indexer; principal can prefer on-chain for accuracy
+  const data = await indexer.savings(freelancer);
+
+  try {
+    const bal = await getSavings(freelancer);
+    if (bal?.principal != null) {
+      data.summary.principal = fromContractAmount(bal.principal);
+    }
+  } catch {
+    /* use indexed principal */
+    
+  }
+
+  return data;
 }
 
 export async function submitWithdrawal(amount: number, mock?: MockMode): Promise<void> {
