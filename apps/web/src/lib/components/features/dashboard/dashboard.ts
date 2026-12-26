@@ -4,6 +4,7 @@ import { useLive } from '$lib/stellar/liveFlag';
 import { getKit, getSavings, getFreelancerAddress } from '$lib/stellar/amanaClient';
 import { loadInvoices } from '$lib/components/features/invoices/invoices';
 import { fromContractAmount } from '$lib/stellar/mapInvoice';
+import { indexer } from '$lib/indexer/client';
 
 export interface DashboardData {
   balances: { liquid: number; savings: number; savingsYield: number; lifetimeYield: number };
@@ -23,17 +24,15 @@ export async function loadDashboard(simulate?: Simulate): Promise<DashboardData>
   }
 
   const freelancer = await getFreelancerAddress();
-  const [invoices, savingsRaw] = await Promise.all([
-    loadInvoices(),
-    getSavings(freelancer)
-  ]);
-
-  const principal =
-    savingsRaw?.principal != null ? fromContractAmount(savingsRaw.principal) : 0;
-
+  const data = await indexer.dashboard(freelancer);
   return {
-    balances: { liquid: 0, savings: principal, savingsYield: 0, lifetimeYield: 0 },
-    invoices
+    balances: {
+      liquid: data.balances.liquid,
+      savings: data.balances.savings,
+      savingsYield: data.balances.savingsYield,
+      lifetimeYield: data.balances.lifetimeYield,
+    },
+    invoices: data.invoices,
   };
 }
 

@@ -9,6 +9,13 @@ import { desc, eq } from 'drizzle-orm';
 import { callOnDeposit } from './stellar/onDeposit.js';
 import { claimOnce } from './claimer/poller.js';
 import { cors } from 'hono/cors';
+import {
+  listInvoices,
+  getInvoice,
+  getSavings,
+  getActivity,
+  getDashboard,
+} from './api/reads.js';
 
 const app = new Hono();
 
@@ -17,9 +24,29 @@ app.use('*', honoLogger());
 app.use(
   '/cctp/*',
   cors({
-    origin: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'https://refactored-space-spork-xrvvrxqvx5xjfpgj5-5173.app.github.dev/'],
+    origin: [
+      'http://localhost:5173', 
+      'http://127.0.0.1:5173', 
+      'http://localhost:4173', 
+      'https://refactored-space-spork-xrvvrxqvx5xjfpgj5-5173.app.github.dev/'
+    ],
     allowMethods: ['POST', 'GET', 'OPTIONS'],
     allowHeaders: ['Content-Type']
+  })
+);
+
+app.use(
+  '/api/*',
+  cors({
+    origin: [
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      'http://localhost:4173',
+      // add your codespace / deploy origins
+      'https://refactored-space-spork-xrvvrxqvx5xjfpgj5-5173.app.github.dev/'
+    ],
+    allowMethods: ['GET', 'OPTIONS'],
+    allowHeaders: ['Content-Type'],
   })
 );
 
@@ -233,6 +260,58 @@ app.get('/cctp/status/:muxedId', async (c) => {
         }
       : null,
   });
+});
+
+function requireFreelancer(c: { req: { query: (k: string) => string | undefined } }) {
+  const f = c.req.query('freelancer')?.trim();
+  if (!f) return null;
+  return f;
+}
+
+app.get('/api/v1/invoices', async (c) => {
+  if (!config.DATABASE_URL) return c.json({ error: 'db not configured' }, 500);
+  const freelancer = requireFreelancer(c);
+  if (!freelancer) return c.json({ error: 'freelancer required' }, 400);
+  const status = c.req.query('status') || undefined;
+  const limit = Number(c.req.query('limit') || 100);
+  const db = getDb();
+  const invoices = await listInvoices(db, { freelancer, status, limit });
+  return c.json({ invoices });
+});
+
+app.get('/api/v1/invoices/:id', async (c) => {
+  if (!config.DATABASE_URL) return c.json({ error: 'db not configured' }, 500);
+  const db = getDb();
+  const inv = await getInvoice(db, c.req.param('id'));
+  if (!inv) return c.json({ error: 'not_found' }, 404);
+  // Never return claim secrets
+  return c.json({ invoice: inv });
+});
+
+app.get('/api/v1/savings', async (c) => {
+  if (!config.DATABASE_URL) return c.json({ error: 'db not configured' }, 500);
+  const freelancer = requireFreelancer(c);
+  if (!freelancer) return c.json({ error: 'freelancer required' }, 400);
+  const db = getDb();
+  return c.json(await getSavings(db, freelancer));
+});
+
+app.get('/api/v1/activity', async (c) => {
+  if (!config.DATABASE_URL) return c.json({ error: 'db not configured' }, 500);
+  const freelancer = requireFreelancer(c);
+  if (!freelancer) return c.json({ error: 'freelancer required' }, 400);
+  const limit = Number(c.req.query('limit') || 50);
+  const db = getDb();
+  const events = await getActivity(db, { freelancer, limit });
+  return c.json({ events });
+});
+
+app.get('/api/v1/dashboard', async (c) => {
+  if (!config.DATABASE_URL) return c.json({ error: 'db not configured' }, 500);
+  const freelancer = requireFreelancer(c);
+  if (!freelancer) return c.json({ error: 'freelancer required' }, 400);
+  const db = getDb();
+  return c.json(await getDashboard(db, freelancer));
 });
 
 /**

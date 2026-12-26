@@ -1,11 +1,12 @@
 import { useLive } from '$lib/stellar/liveFlag';
 import {
-  getConfig, getInvoice, cancelInvoiceOnChain
+  getConfig, getInvoice, cancelInvoiceOnChain, getFreelancerAddress
 } from '$lib/stellar/amanaClient';
 import { mapContractInvoice } from '$lib/stellar/mapInvoice';
 import type { Invoice } from '$lib/types';
 import { sampleInvoices, sampleClaimSecret } from '$lib/fixtures/sample';
 import { routes } from '$lib/config/navigation';
+import { indexer } from '$lib/indexer/client';
 
 /** Detail adds the claim secret, which only Created and Funded invoices still have. Never put it in a list, URL, toast or log. */
 export type InvoiceDetail = Invoice & { payLink: string; claimSecret?: string };
@@ -21,18 +22,9 @@ export async function loadInvoices(simulate?: string | null): Promise<Invoice[]>
     return simulate === 'empty' ? [] : sampleInvoices;
   }
 
-  const config = await getConfig();
-  const next = Number(config.next_invoice_id);
-  const out: Invoice[] = [];
-  for (let id = 1; id < next; id++) {
-    try {
-      const raw = await getInvoice(id);
-      out.push(mapContractInvoice(raw));
-    } catch {
-      // missing / error → skip
-    }
-  }
-  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const freelancer = await getFreelancerAddress();
+  const { invoices } = await indexer.invoices(freelancer);
+  return invoices;
 }
 
 export async function loadInvoice(id: string, simulate?: string | null): Promise<InvoiceDetail | null> {
@@ -47,15 +39,23 @@ export async function loadInvoice(id: string, simulate?: string | null): Promise
   }
 
   try {
-    const raw = await getInvoice(Number(id));
-    const inv = mapContractInvoice(raw);
-    // Claim secret is NOT stored on-chain in clear — only returned at create time.
-    // Detail page should only show secret if you still have it in sessionStorage from create flow.
-    return {
-      ...inv,
-      payLink: `${window.location.origin}${routes.pay(String(raw.muxed_id ?? id))}`,
-      claimSecret: undefined // never re-fetch; user must have saved it
-    };
+    // Prefer indexer (fast); fall back to RPC if lagging
+    try {
+      const { invoice } = await indexer.invoice(id);
+      return {
+        ...invoice,
+        payLink: `${window.location.origin}${routes.pay(String((invoice as any).muxedId ?? id))}`,
+        claimSecret: undefined,
+      };
+    } catch {
+      const raw = await getInvoice(Number(id));
+      const inv = mapContractInvoice(raw);
+      return {
+        ...inv,
+        payLink: `${window.location.origin}${routes.pay(String(raw.muxed_id ?? id))}`,
+        claimSecret: undefined,
+      };
+    }
   } catch {
     return null;
   }
