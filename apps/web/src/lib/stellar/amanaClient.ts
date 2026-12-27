@@ -290,25 +290,53 @@ export async function withdrawSavingsOnChain(freelancer: string, amount: bigint)
   await kit.executeAndSubmit(CORE_ID, 'withdraw_savings', [freelancer, amount]);
 }
 
+/** Secret path is permissionless — submitted by the relayer, not Passkey. */
 export async function releaseWithSecretOnChain(
   invoiceId: number | bigint,
   claimSecret: Uint8Array | string
 ) {
-  const kit = getKit();
-  const secretBuf =
-    typeof claimSecret === 'string'
-      ? Buffer.from(claimSecret.replace(/^0x/, ''), 'hex')
-      : Buffer.from(claimSecret);
+  let hex: string;
+  if (typeof claimSecret === 'string') {
+    hex = claimSecret.trim().replace(/^0x/i, '');
+  } else {
+    hex = Buffer.from(claimSecret).toString('hex');
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error('Claim secret must be 64 hex characters (32 bytes)');
+  }
 
-  await kit.executeAndSubmit(CORE_ID, 'release_with_secret', [
-    BigInt(invoiceId),
-    secretBuf
-  ]);
+  const res = await fetch('/api/release-with-secret', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      invoiceId: String(invoiceId),
+      claimSecret: hex,
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(String(data.error || data.message || `release failed (${res.status})`));
+  }
+  return data;
 }
 
 export async function claimReleaserOnChain(invoiceId: number | bigint, client: string) {
   const kit = getKit();
-  await kit.executeAndSubmit(CORE_ID, 'claim_releaser', [BigInt(invoiceId), client]);
+  const args = [
+    nativeToScVal(BigInt(invoiceId), { type: 'u64' }),
+    nativeToScVal(client, { type: 'address' }),
+  ];
+
+  const result = await kit.executeAndSubmit(CORE_ID, 'claim_releaser', args);
+  const any = result as any;
+  if (any?.success === false) {
+    const msg = String(
+      any.error?.message || any.error?.contractErrorName || any.error?.code || 'claim_releaser failed'
+    );
+    throw new Error(msg);
+  }
+  return any;
 }
 
 /** Silent restore or prompt. Returns C… contract id of the Passkey smart account. */

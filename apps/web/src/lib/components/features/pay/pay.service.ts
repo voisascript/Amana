@@ -491,9 +491,18 @@ export async function releaseFunds(
     return;
   }
 
-  const invoiceId = Number(id);
+  // Prefer invoice id from chain if URL was muxed-only
+  let invoiceId = Number(id);
   if (!Number.isFinite(invoiceId) || invoiceId <= 0) {
     throw new Error('Invalid invoice id');
+  }
+
+  // Resolve muxed → invoice if needed (safe when equal in v1)
+  try {
+    const byMuxed = await getInvoiceIdByMuxed(invoiceId);
+    if (byMuxed != null) invoiceId = Number(byMuxed);
+  } catch {
+    /* keep numeric id */
   }
 
   if (how.method === 'secret') {
@@ -501,13 +510,21 @@ export async function releaseFunds(
     if (!secret) throw new InvalidSecretError();
     try {
       await releaseWithSecretOnChain(invoiceId, secret);
-    } catch {
-      throw new InvalidSecretError();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // Only treat true secret failures as InvalidSecretError
+      if (
+        /mismatch|secret|ClaimSecret|invalid/i.test(msg) ||
+        msg.includes('9') ||
+        msg.includes('8')
+      ) {
+        throw new InvalidSecretError();
+      }
+      throw e; // surface fee/auth/balance errors
     }
     return;
   }
 
-  // Passkey path: caller is the client smart account
   const client = await getFreelancerAddress({ prompt: true });
   await claimReleaserOnChain(invoiceId, client);
 }

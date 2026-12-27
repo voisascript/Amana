@@ -5,6 +5,8 @@ import { getKit, getSavings, getFreelancerAddress } from '$lib/stellar/amanaClie
 import { loadInvoices } from '$lib/components/features/invoices/invoices';
 import { fromContractAmount } from '$lib/stellar/mapInvoice';
 import { indexer } from '$lib/indexer/client';
+import { env } from '$env/dynamic/public';
+import { Client as UsdcClient } from 'usdc-bindings';
 
 export interface DashboardData {
   balances: { liquid: number; savings: number; savingsYield: number; lifetimeYield: number };
@@ -25,9 +27,23 @@ export async function loadDashboard(simulate?: Simulate): Promise<DashboardData>
 
   const freelancer = await getFreelancerAddress();
   const data = await indexer.dashboard(freelancer);
+
+  let liquid = data.balances.liquid ?? 0;
+  try {
+    const usdc = new UsdcClient({
+      contractId: env.PUBLIC_USDC_SAC!,
+      networkPassphrase: env.PUBLIC_STELLAR_NETWORK_PASSPHRASE!,
+      rpcUrl: env.PUBLIC_STELLAR_RPC_URL!,
+    });
+    const bal = await usdc.balance({ id: freelancer });
+    liquid = fromContractAmount(bal.result);
+  } catch (e) {
+    console.warn('[dashboard] USDC balance read failed', e);
+  }
+
   return {
     balances: {
-      liquid: data.balances.liquid,
+      liquid,
       savings: data.balances.savings,
       savingsYield: data.balances.savingsYield,
       lifetimeYield: data.balances.lifetimeYield,

@@ -16,6 +16,7 @@ import {
   getActivity,
   getDashboard,
 } from './api/reads.js';
+import { callReleaseWithSecret } from './stellar/releaseWithSecret.js';
 
 const app = new Hono();
 
@@ -45,7 +46,7 @@ app.use(
       // add your codespace / deploy origins
       'https://refactored-space-spork-xrvvrxqvx5xjfpgj5-5173.app.github.dev/'
     ],
-    allowMethods: ['GET', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
   })
 );
@@ -200,6 +201,24 @@ app.get('/cctp/transfers/:id', async (c) => {
     .limit(1);
   if (!row) return c.json({ error: 'not_found' }, 404);
   return c.json(row);
+});
+
+app.post('/api/v1/release-with-secret', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const invoiceId = BigInt(String(body.invoiceId ?? ''));
+  const claimSecret = String(body.claimSecret ?? '').trim();
+
+  if (!claimSecret) return c.json({ error: 'claimSecret required' }, 400);
+
+  try {
+    const txHash = await callReleaseWithSecret(invoiceId, claimSecret);
+    return c.json({ ok: true, txHash });
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    const status =
+      /ClaimSecretMismatch|ClaimSecretUsed|#9|#8|64 hex/i.test(msg) ? 400 : 500;
+    return c.json({ error: msg }, status);
+  }
 });
 
 /**

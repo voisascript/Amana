@@ -1,3 +1,4 @@
+import { useLive } from '$lib/stellar/liveFlag';
 import {
   claimWithPasskey,
   confirmPayment,
@@ -46,18 +47,18 @@ export class PayStore {
   );
   insufficient = $derived(
     this.wallet === 'connected' &&
-      !this.reading &&
-      this.chainOk &&
-      this.balance !== null &&
-      !!this.invoice &&
-      this.balance < this.invoice.amount
+    !this.reading &&
+    this.chainOk &&
+    this.balance !== null &&
+    !!this.invoice &&
+    this.balance < this.invoice.amount
   );
   canPay = $derived(
     this.wallet === 'connected' &&
-      !this.reading &&
-      this.chainOk &&
-      !this.insufficient &&
-      this.payment === 'idle'
+    !this.reading &&
+    this.chainOk &&
+    !this.insufficient &&
+    this.payment === 'idle'
   );
 
   async loadInvoice(id: string, mock: PayMock, intent: 'pay' | 'release' = 'pay') {
@@ -222,7 +223,7 @@ export class ReleaseStore {
 
   canRelease = $derived(
     this.status === 'idle' &&
-      (this.method === 'passkey' ? this.claimed : this.secret.trim().length > 0)
+    (this.method === 'passkey' ? this.claimed : this.secret.trim().length > 0)
   );
 
   async claim() {
@@ -245,6 +246,31 @@ export class ReleaseStore {
           : { method: 'secret', secret: this.secret },
         mock
       );
+
+      // Live: confirm invoice is actually Released
+      if (useLive() && !mock) {
+        const { getInvoice } = await import('$lib/stellar/amanaClient');
+        let inv = await getInvoice(Number(id));
+        // if URL was muxed, resolve first (same as releaseFunds)
+        const status =
+          inv && typeof inv.status === 'object' && inv.status && 'tag' in inv.status
+            ? (inv.status as { tag: string }).tag
+            : String((inv as any)?.status ?? '');
+        if (status !== 'Released' && status !== '2') {
+          // brief retry for RPC lag
+          await new Promise((r) => setTimeout(r, 2000));
+          inv = await getInvoice(Number(id));
+        }
+        const status2 =
+          inv && typeof inv.status === 'object' && inv.status && 'tag' in inv.status
+            ? (inv.status as { tag: string }).tag
+            : String((inv as any)?.status ?? '');
+        if (status2 !== 'Released' && status2 !== '2') {
+          this.status = 'idle';
+          return 'error';
+        }
+      }
+
       this.status = 'released';
       return 'ok';
     } catch (e) {
@@ -253,6 +279,7 @@ export class ReleaseStore {
         this.secretError = 'Claim secret is invalid or already used';
         return 'invalid';
       }
+      console.error('[release]', e);
       return 'error';
     }
   }
